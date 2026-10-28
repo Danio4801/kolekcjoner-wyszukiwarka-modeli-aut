@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block title %}Logowanie — Kolekcjoner{% endblock %}
+{% block content %}
+<section class="auth-panel panel">
+  <p class="eyebrow">Twoja lista czeka</p>
+  <h1>Zaloguj się</h1>
+  <p class="muted">Sprawdź modele pasujące do Twojej kolekcji.</p>
+  <form method="post">
+    {% csrf_token %}
+    {% include 'collector/form_fields.html' %}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <button class="btn btn-primary full-width" type="submit">Zaloguj się</button>
+  </form>
+  <p class="form-bottom">Nie masz konta? <a href="{% url 'register' %}">Zarejestruj się</a></p>
+</section>
+{% endblock %}

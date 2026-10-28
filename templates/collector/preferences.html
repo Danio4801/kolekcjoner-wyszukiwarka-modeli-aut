@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block title %}Preferencje — Kolekcjoner{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <p class="eyebrow">Twoja kolekcja, Twój wybór</p>
+  <h1>Co chcesz obserwować?</h1>
+  <p class="muted">Ustawienia możesz zmienić w dowolnym momencie.</p>
+</div>
+<div class="settings-layout">
+  <section class="panel">
+    <form method="post">
+      {% csrf_token %}
+      {% include 'collector/form_fields.html' %}
+      <button class="btn btn-primary" type="submit">Zapisz preferencje</button>
+    </form>
+  </section>
+  <aside class="settings-note">
+    <h2>Jak dopasowujemy produkty?</h2>
+    <p>Wybierasz producenta miniaturki, np. Hot Wheels. W polu marek i modeli wpisujesz to, czego szukasz, np. Porsche lub Rexy.</p>
+    <p>Wystarczy jedna pasująca fraza. Wielkość liter nie ma znaczenia.</p>
+    <h2>Źródła produktów</h2>
+    <ul class="source-list">
+      {% for zrodlo in sources %}
+        <li>
+          <strong>{{ zrodlo.store }} · {{ zrodlo.manufacturer }}</strong>
+          <span>
+            {% if demo_mode %}
+              Dane demonstracyjne
+            {% elif not zrodlo.enabled %}
+              Nieaktywne — trwa przygotowanie integracji
+            {% elif zrodlo.last_success %}
+              Sprawdzone {{ zrodlo.last_success|date:"d.m.Y H:i" }}
+            {% else %}
+              Oczekuje na pierwszy skan
+            {% endif %}
+          </span>
+        </li>
+      {% endfor %}
+    </ul>
+  </aside>
+</div>
+{% endblock %}

@@ -48,7 +48,9 @@ DATABASES = {"default": {
     "NAME": DATA_DIR / ("demo.sqlite3" if DEMO_MODE else "db.sqlite3"),
     "OPTIONS": {"timeout": 20},
 }}
-AUTH_PASSWORD_VALIDATORS = []
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "collector.validators.SimplePasswordValidator"},
+]
 LANGUAGE_CODE = "pl"
 TIME_ZONE = "Europe/Warsaw"
 USE_I18N = True
@@ -58,7 +60,7 @@ STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
 LOGIN_URL = "login"
-LOGIN_REDIRECT_URL = "products"
+LOGIN_REDIRECT_URL = "preferences"
 LOGOUT_REDIRECT_URL = "home"
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"

@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}Rejestracja — Kolekcjoner{% endblock %}
+{% block content %}
+<section class="auth-panel panel">
+  <h1>Załóż konto</h1>
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {% include 'collector/form_fields.html' %}
+    <button class="btn btn-primary full-width" type="submit">Utwórz konto</button>
+  </form>
+  <p class="form-bottom">Masz już konto? <a href="{% url 'login' %}">Zaloguj się</a></p>
+</section>
+
+<script>
+  const poleLoginu = document.getElementById("id_username");
+
+  function pokazBlad(komunikat = "") {
+    const grupa = poleLoginu.closest(".field-group");
+    grupa.classList.toggle("has-error", Boolean(komunikat));
+    grupa.querySelector(".form-errors")?.remove();
+    let blad = grupa.querySelector(".live-msg");
+    if (!komunikat) {
+      blad?.remove();
+      return;
+    }
+    if (!blad) {
+      blad = document.createElement("p");
+      blad.className = "live-msg";
+      poleLoginu.after(blad);
+    }
+    blad.textContent = komunikat;
+  }
+
+  let opoznienie;
+  poleLoginu.addEventListener("input", () => {
+    clearTimeout(opoznienie);
+    const login = poleLoginu.value.trim();
+    if (!login) return pokazBlad();
+    opoznienie = setTimeout(async () => {
+      const odpowiedz = await fetch("{% url 'check_username' %}?username=" + encodeURIComponent(login));
+      const wynik = await odpowiedz.json();
+      if (poleLoginu.value.trim() === login) pokazBlad(wynik.ok ? "" : wynik.message);
+    }, 400);
+  });
+</script>
+{% endblock %}
