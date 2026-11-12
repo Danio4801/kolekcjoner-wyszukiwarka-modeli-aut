@@ -1,0 +1,12 @@
+{% autoescape off %}Nowy produkt pasujący do Twoich preferencji:
+
+{{ product.name }}
+Producent: {{ product.source.manufacturer.name }}
+Sklep: {{ product.source.store.name }}
+Cena: {% if product.price is not None %}{{ product.price|floatformat:2 }} zł{% else %}brak danych{% endif %}
+{{ product.url }}
+
+Pierwsze wykrycie: {{ product.first_seen|date:"d.m.Y H:i" }}
+
+Wiadomość demonstracyjna aplikacji Kolekcjoner. Nie została wysłana na skrzynkę e-mail.
+{% endautoescape %}

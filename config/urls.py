@@ -13,6 +13,7 @@ urlpatterns = [
     path("rejestracja/sprawdz-login/", views.check_username, name="check_username"),
     path("logowanie/", auth_views.LoginView.as_view(authentication_form=LoginForm), name="login"),
     path("wylogowanie/", auth_views.LogoutView.as_view(), name="logout"),
+    path("produkty/", views.products, name="products"),
     path("preferencje/", views.preferences, name="preferences"),
     path("admin/", admin.site.urls),
 ]

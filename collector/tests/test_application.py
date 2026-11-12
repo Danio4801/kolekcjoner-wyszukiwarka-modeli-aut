@@ -1,11 +1,141 @@
+from datetime import timedelta
+from decimal import Decimal
+from io import StringIO
+from importlib import import_module
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from django.contrib.auth.models import User
+from django.apps import apps
+from django.conf import settings
+from django.core import mail
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
+from collector.matching import matching_products
 from collector.forms import RegistrationForm
+from collector.models import Manufacturer, Notification, Preference, Product, Source, Store
+from collector.scanners.common import ProductData, ScanError
+from collector.services import render_pending_notifications, save_catalog, scan_source
+
+
+def item(key, name="Hot Wheels Porsche 911", price="39.99"):
+    return ProductData(key, name, f"https://www.smyk.com/pl/pl/p/auto-i{key}", Decimal(price))
+
+
+class CatalogTests(TestCase):
+    def setUp(self):
+        self.source = Source.objects.get(store__slug="smyk", manufacturer__slug="hot-wheels")
+        self.user = User.objects.create_user("daniel", "daniel@example.org", "TestHaslo-98765")
+        self.preference = Preference.objects.create(user=self.user, keywords="pOrScHe, Ferrari", email_enabled=True)
+        self.preference.stores.add(self.source.store)
+        self.preference.manufacturers.add(self.source.manufacturer)
+
+    def test_first_scan_is_baseline_and_does_not_notify(self):
+        self.assertEqual(save_catalog(self.source, [item("1")]), 0)
+        self.assertTrue(Product.objects.get().is_baseline)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    def test_new_product_notifies_only_matching_user_once(self):
+        other = User.objects.create_user("other", "other@example.org", "TestHaslo-98765")
+        pref = Preference.objects.create(user=other, keywords="Lamborghini", email_enabled=True)
+        pref.stores.add(self.source.store)
+        pref.manufacturers.add(self.source.manufacturer)
+        save_catalog(self.source, [item("1")])
+        self.assertEqual(save_catalog(self.source, [item("1"), item("2")]), 1)
+        save_catalog(self.source, [item("1"), item("2")])
+        self.assertEqual(Notification.objects.count(), 1)
+        self.assertEqual(Notification.objects.get().user, self.user)
+        self.assertEqual(render_pending_notifications(), 1)
+        self.assertEqual(render_pending_notifications(), 0)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.user.email])
+
+    def test_preferences_combine_store_manufacturer_and_any_keyword(self):
+        save_catalog(self.source, [item("1"), item("2", "Hot Wheels Ferrari"), item("3", "Hot Wheels Nissan")])
+        self.assertEqual(matching_products(self.preference).count(), 2)
+        self.preference.keywords = ""
+        self.assertEqual(matching_products(self.preference).count(), 3)
+        self.preference.manufacturers.set(Manufacturer.objects.filter(slug="bburago"))
+        self.assertEqual(matching_products(self.preference).count(), 0)
+
+    def test_polish_case_insensitive_matching(self):
+        save_catalog(self.source, [item("1", "Hot Wheels ŻÓŁTY samochód")])
+        self.preference.keywords = "żółty"
+        self.assertEqual(matching_products(self.preference).count(), 1)
+
+    def test_existing_product_price_change_is_not_new(self):
+        save_catalog(self.source, [item("1")])
+        self.assertEqual(save_catalog(self.source, [item("1", price="29.99")]), 0)
+        self.assertEqual(Product.objects.get().price, Decimal("29.99"))
+
+    def test_returning_product_is_not_new_again(self):
+        save_catalog(self.source, [item("1"), item("2")])
+        save_catalog(self.source, [item("1")])
+        self.assertFalse(Product.objects.get(external_id="2").in_catalog)
+        self.assertEqual(save_catalog(self.source, [item("1"), item("2")]), 0)
+        self.assertTrue(Product.objects.get(external_id="2").in_catalog)
+
+    def test_failed_scan_preserves_previous_catalog_and_timestamp(self):
+        save_catalog(self.source, [item("1"), item("2")])
+        self.source.refresh_from_db()
+        last_success = self.source.last_success
+        with patch("collector.services.fetch_catalog", side_effect=ScanError("Druga strona niedostępna")):
+            scan = scan_source(self.source)
+        self.source.refresh_from_db()
+        self.assertFalse(scan.success)
+        self.assertIn("Druga strona", scan.error)
+        self.assertEqual(Product.objects.filter(in_catalog=True).count(), 2)
+        self.assertEqual(self.source.last_success, last_success)
+
+    def test_failure_during_save_rolls_back_whole_catalog(self):
+        save_catalog(self.source, [item("1")])
+        with patch("collector.services.queue_notifications", side_effect=RuntimeError("failure")):
+            with self.assertRaises(RuntimeError):
+                save_catalog(self.source, [item("2")])
+        self.assertEqual(list(Product.objects.values_list("external_id", flat=True)), ["1"])
+        self.assertTrue(Product.objects.get().in_catalog)
+
+    def test_empty_result_cannot_overwrite_catalog(self):
+        save_catalog(self.source, [item("1")])
+        with self.assertRaises(ScanError):
+            save_catalog(self.source, [])
+        self.assertTrue(Product.objects.get().in_catalog)
+
+    def test_opt_out_suppresses_pending_email(self):
+        save_catalog(self.source, [item("1")])
+        save_catalog(self.source, [item("1"), item("2")])
+        self.preference.email_enabled = False
+        self.preference.save()
+        self.assertEqual(render_pending_notifications(), 0)
+
+    def test_plain_text_notification_preserves_ampersands(self):
+        save_catalog(self.source, [item("1")])
+        new_item = ProductData("2", "Hot Wheels Porsche & Fleet Flyer", "https://www.smyk.com/pl/pl/p/auto-i2?a=1&b=2")
+        save_catalog(self.source, [item("1"), new_item])
+        body = Notification.objects.get().body
+        self.assertIn("Porsche & Fleet Flyer", body)
+        self.assertIn("?a=1&b=2", body)
+        self.assertNotIn("&amp;", body)
+
+    def test_source_seed_can_run_again_without_overwriting_configuration(self):
+        self.source.enabled = False
+        self.source.save(update_fields=["enabled"])
+        source_count = Source.objects.count()
+        store_count = Store.objects.count()
+        migration = import_module("collector.migrations.0002_sources")
+        migration.add_sources(apps, None)
+        migration.add_sources(apps, None)
+        self.source.refresh_from_db()
+        self.assertFalse(self.source.enabled)
+        self.assertEqual(Source.objects.count(), source_count)
+        self.assertEqual(Store.objects.count(), store_count)
+        self.assertEqual(Manufacturer.objects.count(), 2)
 
 
 class RegistrationValidationTests(TestCase):

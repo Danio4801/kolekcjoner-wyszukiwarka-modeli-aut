@@ -1,0 +1,128 @@
+{% extends 'base.html' %}
+{% block title %}Produkty — Kolekcjoner{% endblock %}
+{% block content %}
+<div class="page-heading heading-row">
+  <div>
+    <h1>Cześć, {{ user.username }}</h1>
+  </div>
+</div>
+
+<div class="preference-summary" aria-label="Wybrane zainteresowania">
+  {% for manufacturer in preference.manufacturers.all %}
+    <span class="tag">{{ manufacturer.name }}</span>
+  {% endfor %}
+  {% for keyword in preference.keyword_list %}
+    <span class="tag tag-outline">{{ keyword }}</span>
+  {% empty %}
+    <span class="muted small-copy">Brak poszukiwanych fraz</span>
+  {% endfor %}
+</div>
+
+<details class="sources-details">
+  <summary>Ostatnie sprawdzenie sklepów</summary>
+  <ul class="source-list">
+    {% for source in sources %}
+      <li>
+        <strong>{{ source.store }} · {{ source.manufacturer }}</strong>
+        <span>
+          {% if demo_mode %}
+            Dane demonstracyjne
+          {% elif not source.enabled %}
+            Integracja nieaktywna
+          {% elif source.last_success %}
+            {{ source.last_success|date:"d.m.Y H:i" }}
+          {% else %}
+            Jeszcze nie sprawdzono
+          {% endif %}
+        </span>
+      </li>
+    {% endfor %}
+  </ul>
+  <p class="help-text">Obecność na liście nie gwarantuje dostępności zakupu. Sprawdź aktualną ofertę w sklepie.</p>
+</details>
+
+<nav class="list-tabs" aria-label="Zakładki produktów">
+  {% for tab in tabs %}
+    <a href="?filter={{ tab.key }}" {% if tab.key == active_tab %}aria-current="page"{% endif %}>
+      {{ tab.label }} <span>{{ tab.count }}</span>
+    </a>
+  {% endfor %}
+</nav>
+{% if only_new %}
+  <p class="help-text">Nowe wykrycia od {{ since|date:"d.m.Y H:i" }}. Lista nie znika przy odświeżaniu strony.</p>
+{% endif %}
+
+<div class="product-grid">
+  {% for product in page_obj %}
+    <article class="product-card">
+      <div class="product-image">
+        {% if product.image_url %}
+          <img src="{{ product.image_url }}" alt="{{ product.name }}" loading="lazy" referrerpolicy="no-referrer">
+        {% else %}
+          <span class="muted small-copy">Brak zdjęcia</span>
+        {% endif %}
+        {% if not product.is_baseline and product.first_seen > since %}
+          <span class="tag tag-new product-badge">Nowość</span>
+        {% endif %}
+      </div>
+      <div class="product-info">
+        <p class="product-meta">{{ product.source.manufacturer.name }} <span>·</span> {{ product.source.store.name }}</p>
+        <h2>{{ product.name }}</h2>
+        <p class="product-price">
+          {% if product.price is not None %}
+            {{ product.price|floatformat:2 }} <small>zł</small>
+          {% else %}
+            <span class="muted">Cena niedostępna</span>
+          {% endif %}
+        </p>
+        <p class="product-date">Pierwsze wykrycie {{ product.first_seen|date:"d.m.Y" }}</p>
+        <a class="btn btn-outline full-width" href="{{ product.url }}" target="_blank" rel="noopener noreferrer">
+          {% if demo_mode %}Strona marki w sklepie{% else %}Przejdź do sklepu{% endif %}
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </article>
+  {% empty %}
+    <div class="empty-state">
+      <span class="empty-mark" aria-hidden="true">—</span>
+      {% if only_new %}
+        <h2>Na razie bez nowości</h2>
+      {% elif active_tab == "other" %}
+        <h2>Brak pozostałych modeli</h2>
+      {% else %}
+        <h2>Brak modeli pasujących do poszukiwanych fraz</h2>
+      {% endif %}
+    </div>
+  {% endfor %}
+</div>
+
+{% if page_obj.paginator.num_pages > 1 %}
+  <nav class="pagination-bar" aria-label="Strony wyników">
+    {% if page_obj.has_previous %}
+      <a class="btn btn-outline" href="?filter={{ active_tab }}&amp;page={{ page_obj.previous_page_number }}">← Poprzednia</a>
+    {% endif %}
+    <span>Strona {{ page_obj.number }} z {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}
+      <a class="btn btn-outline" href="?filter={{ active_tab }}&amp;page={{ page_obj.next_page_number }}">Następna →</a>
+    {% endif %}
+  </nav>
+{% endif %}
+
+{% if preference.email_enabled or notifications %}
+  <section class="mail-section">
+    <h2>Powiadomienia e-mail <span class="tag">Demo</span></h2>
+    <p class="muted">Podgląd ostatnich 10 wiadomości przygotowanych dla Twojego konta. Nie są wysyłane na skrzynkę.</p>
+    {% for notification in notifications %}
+      <details class="mail-preview">
+        <summary>
+          {{ notification.product.name }}
+          <span>{{ notification.created_at|date:"d.m.Y H:i" }}</span>
+        </summary>
+        <pre>{{ notification.body }}</pre>
+      </details>
+    {% empty %}
+      <p class="help-text">Wiadomość pojawi się, gdy skan wykryje nowy produkt pasujący do Twoich preferencji.</p>
+    {% endfor %}
+  </section>
+{% endif %}
+{% endblock %}

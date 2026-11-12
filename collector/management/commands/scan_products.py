@@ -4,11 +4,11 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from collector.models import Source
-from collector.services import PARSERS, scan_source
+from collector.services import PARSERS, render_pending_notifications, scan_source
 
 
 class Command(BaseCommand):
-    help = "Pobiera pełne katalogi aktywnych źródeł."
+    help = "Pobiera pełne katalogi aktywnych źródeł i przygotowuje e-maile demo."
 
     def add_arguments(self, parser):
         parser.add_argument("--store", choices=PARSERS)
@@ -36,5 +36,7 @@ class Command(BaseCommand):
                 else:
                     byly_bledy = True
                     self.stderr.write(f"  Błąd: {skan.error}")
+            wiadomosci = render_pending_notifications()
+            self.stdout.write(f"Przygotowane e-maile demo: {wiadomosci}.")
         if byly_bledy:
             raise CommandError("Nie wszystkie źródła udało się sprawdzić. Zachowano ich poprzednie dane.")
