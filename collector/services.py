@@ -7,11 +7,11 @@ from django.utils import timezone
 
 from .matching import matching_products
 from .models import Notification, Preference, Product, Scan, Source
-from .scanners import smyk
+from .scanners import krajen, smyk
 from .scanners.common import ScanError, fetch_catalog
 
 logger = logging.getLogger(__name__)
-PARSERS = {"smyk": smyk.parse_page}
+PARSERS = {"smyk": smyk.parse_page, "krajen": krajen.parse_page}
 
 
 @transaction.atomic

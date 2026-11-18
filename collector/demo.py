@@ -12,6 +12,10 @@ DEMO_PRODUCTS = {
         ("bb-ferrari", "Bburago Ferrari F40 1:24", "89.99"),
         ("bb-porsche", "Bburago Porsche 911 1:24", "79.99"),
     ],
+    ("krajen", "hot-wheels"): [
+        ("krajen-hw-porsche", "Hot Wheels Porsche 935 — zestaw 2 pojazdów", "99.99"),
+        ("krajen-hw-liberty", "Hot Wheels Nissan Liberty Walk", "34.99"),
+    ],
 }
 
 

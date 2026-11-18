@@ -6,6 +6,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from collector.scanners.common import ScanError, fetch_catalog, next_page, price_decimal
+from collector.scanners.krajen import parse_page as krajen_page
 from collector.scanners.smyk import parse_page as smyk_page, product_key
 
 BASE = "https://www.smyk.com/pl/pl/marka/hot-wheels/wszystkie-produkty.html"
@@ -153,6 +154,49 @@ class CommonTests(unittest.TestCase):
     def test_pagination_cannot_skip_a_page(self):
         with self.assertRaises(ScanError):
             next_page(BeautifulSoup('<a href="?p=3">3</a>', "html.parser"), BASE, "p")
+
+
+class KrajenTests(unittest.TestCase):
+    base = "https://krajen.pl/kategoria-produktu/hot-wheels/"
+    card = """
+        <ul class="products">
+          <li class="product type-product post-123">
+            <a class="woocommerce-LoopProduct-link woocommerce-loop-product__link"
+               href="/modele/hot-wheels/hot-wheels-premium/porsche/?ref=katalog">
+              <img src="/placeholder.gif" data-src="/wp-content/uploads/porsche.jpg">
+              <h2 class="woocommerce-loop-product__title">Hot Wheels Porsche 911</h2>
+            </a>
+            <span class="price">
+              <del><span class="amount">79,99 zł</span></del>
+              <ins><span class="amount">59,99 zł</span></ins>
+            </span>
+          </li>
+        </ul>
+    """
+
+    def test_product_uses_current_price_and_stable_id(self):
+        page = krajen_page(BeautifulSoup(self.card, "html.parser"), self.base)
+        product = page.products[0]
+        self.assertEqual(product.external_id, "123")
+        self.assertEqual(product.name, "Hot Wheels Porsche 911")
+        self.assertEqual(product.price, Decimal("59.99"))
+        self.assertEqual(product.url, "https://krajen.pl/modele/hot-wheels/hot-wheels-premium/porsche/")
+        self.assertEqual(product.image_url, "https://krajen.pl/wp-content/uploads/porsche.jpg")
+
+    def test_catalog_follows_numeric_pages(self):
+        second = self.base + "page/2/"
+        session = Mock(headers={})
+        session.get.side_effect = [
+            response(f'{self.card}<a href="{second}">2</a>', self.base),
+            response(self.card.replace("post-123", "post-456").replace("porsche/", "ferrari/"), second),
+        ]
+        products = fetch_catalog(self.base, krajen_page, session=session, delay=0)
+        self.assertEqual([product.external_id for product in products], ["123", "456"])
+
+    def test_pagination_cannot_skip_a_page(self):
+        soup = BeautifulSoup(f'{self.card}<a href="{self.base}page/3/">3</a>', "html.parser")
+        with self.assertRaises(ScanError):
+            krajen_page(soup, self.base)
 
 
 if __name__ == "__main__":
