@@ -138,6 +138,178 @@ class CatalogTests(TestCase):
         self.assertEqual(Manufacturer.objects.count(), 2)
 
 
+class AccountAndViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("alice", "alice@example.org", "TestHaslo-98765")
+        self.preference = Preference.objects.create(user=self.user)
+        self.preference.stores.set(Store.objects.all())
+        self.preference.manufacturers.set(Manufacturer.objects.all())
+        self.source = Source.objects.get(store__slug="smyk", manufacturer__slug="hot-wheels")
+
+    def test_public_pages_render_and_private_pages_require_login(self):
+        for name in ("home", "how_it_works", "register", "login"):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+        for name in ("products", "preferences"):
+            self.assertRedirects(self.client.get(reverse(name)), reverse("login") + "?next=" + reverse(name))
+
+    def test_registration_hashes_password_and_creates_preference(self):
+        response = self.client.post(reverse("register"), {
+            "username": "newcollector", "email": "new@gmail.com",
+            "password1": "StrongPass-3917!", "password2": "StrongPass-3917!",
+        })
+        self.assertRedirects(response, reverse("preferences"))
+        user = User.objects.get(username="newcollector")
+        self.assertTrue(user.check_password("StrongPass-3917!"))
+        self.assertNotEqual(user.password, "StrongPass-3917!")
+        self.assertTrue(Preference.objects.filter(user=user).exists())
+
+    def test_preferences_cannot_modify_another_user(self):
+        bob = User.objects.create_user("bob", "bob@example.org", "TestHaslo-98765")
+        other = Preference.objects.create(user=bob, keywords="Ferrari")
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("preferences"), {
+            "user": bob.pk, "manufacturers": [self.source.manufacturer_id],
+            "stores": [self.source.store_id], "keywords": "Porsche",
+        })
+        self.assertEqual(response.status_code, 302)
+        other.refresh_from_db()
+        self.preference.refresh_from_db()
+        self.assertEqual(other.keywords, "Ferrari")
+        self.assertEqual(self.preference.keywords, "Porsche")
+
+    def test_empty_preferences_show_validation_errors(self):
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("preferences"), {})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("manufacturers", response.context["form"].errors)
+        self.assertIn("stores", response.context["form"].errors)
+
+    def test_csrf_protection_and_post_only_logout(self):
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(client.post(reverse("register"), {}).status_code, 403)
+        client.force_login(self.user)
+        self.assertEqual(client.post(reverse("preferences"), {}).status_code, 403)
+        self.assertEqual(client.post(reverse("refresh_products"), {}).status_code, 403)
+        self.assertEqual(client.get(reverse("logout")).status_code, 405)
+
+    @override_settings(DEMO_MODE=False)
+    def test_only_signed_in_post_requests_a_product_scan(self):
+        refresh_url = reverse("refresh_products")
+        with patch("collector.views.start_product_refresh") as start_refresh:
+            response = self.client.post(refresh_url)
+            self.assertRedirects(response, reverse("login") + "?next=" + refresh_url)
+            self.client.force_login(self.user)
+            self.assertContains(self.client.get(reverse("products")), "Odśwież wyniki")
+            self.assertEqual(self.client.get(refresh_url).json(), {"running": False})
+            start_refresh.assert_not_called()
+            response = self.client.post(refresh_url, {"filter": "new-other"})
+            self.assertRedirects(
+                response, reverse("products") + "?refresh=1&filter=new-other", fetch_redirect_response=False,
+            )
+            start_refresh.assert_called_once_with()
+
+    def test_new_filter_survives_refresh_and_pagination(self):
+        save_catalog(self.source, [item("1")])
+        self.preference.last_visit = timezone.now() - timedelta(days=1)
+        self.preference.save()
+        save_catalog(self.source, [item("1"), item("2")])
+        self.client.force_login(self.user)
+        for _ in range(2):
+            response = self.client.get(reverse("products") + "?filter=new")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.context["active_tab"], "new-other")
+            self.assertEqual(response.context["page_obj"].paginator.count, 1)
+            self.assertEqual(response.context["page_obj"].object_list[0].external_id, "2")
+
+    def test_product_tabs_split_wanted_and_other_models_and_their_new_arrivals(self):
+        krajen = Source.objects.get(store__slug="krajen", manufacturer__slug="hot-wheels")
+        bburago = Source.objects.get(store__slug="smyk", manufacturer__slug="bburago")
+        other_shop = Store.objects.create(slug="inny", name="Inny sklep", url="https://example.org")
+        unselected_store = Source.objects.create(
+            store=other_shop, manufacturer=krajen.manufacturer, url=other_shop.url,
+        )
+        matchbox = Manufacturer.objects.create(slug="matchbox", name="Matchbox")
+        unselected_brand = Source.objects.create(store=krajen.store, manufacturer=matchbox, url=krajen.url)
+        self.preference.stores.set([self.source.store, krajen.store])
+        self.preference.keywords = "porsche, team transport"
+        self.preference.last_visit = timezone.now() - timedelta(days=1)
+        self.preference.save()
+
+        old = self.preference.last_visit - timedelta(days=1)
+        new = self.preference.last_visit + timedelta(hours=1)
+        for source, key, name, first_seen, in_catalog, baseline in (
+            (krajen, "porsche-z", "Z Porsche Hot Wheels", new, True, False),
+            (krajen, "porsche-a", "a Porsche Hot Wheels", old, True, False),
+            (bburago, "porsche-bb", "Bburago Porsche Macan", new, True, False),
+            (krajen, "alpine", "Alpine Hot Wheels", new, True, False),
+            (self.source, "ford", "Ford Hot Wheels", old, True, False),
+            (self.source, "baseline", "Hot Wheels Honda", new, True, True),
+            (self.source, "transport", "Hot Wheels Team Transport", old, True, False),
+            (krajen, "matchbox-krajen", "Matchbox Porsche 911", new, True, False),
+            (self.source, "licensed", "Clementoni, Hot Wheels, puzzle Porsche", new, True, False),
+            (self.source, "book", "Hot Wheels. ABC wyścigów", new, True, False),
+            (unselected_brand, "matchbox", "Porsche Matchbox", new, True, False),
+            (unselected_store, "other-store", "Hot Wheels Porsche", new, True, False),
+            (self.source, "gone", "Hot Wheels Porsche 911", new, False, False),
+        ):
+            Product.objects.create(
+                source=source, external_id=key, name=name, url=source.url,
+                first_seen=first_seen, in_catalog=in_catalog, is_baseline=baseline,
+            )
+
+        self.client.force_login(self.user)
+        products_url = reverse("products")
+        listings = {
+            "wanted": ["porsche-a", "porsche-z", "porsche-bb", "transport"],
+            "other": ["alpine", "ford", "baseline"],
+            "new-wanted": ["porsche-z", "porsche-bb"],
+            "new-other": ["alpine"],
+        }
+        for tab, expected in listings.items():
+            with self.subTest(tab=tab):
+                response = self.client.get(products_url, {"filter": tab})
+                self.assertEqual(response.context["active_tab"], tab)
+                self.assertEqual(
+                    [product.external_id for product in response.context["page_obj"]], expected,
+                )
+                self.assertEqual(
+                    {item["key"]: item["count"] for item in response.context["tabs"]},
+                    {key: len(products) for key, products in listings.items()},
+                )
+        self.assertEqual(self.client.get(products_url).context["active_tab"], "wanted")
+
+    def test_product_markup_is_escaped(self):
+        save_catalog(self.source, [item("1", '<script>alert("x")</script>')])
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("products"))
+        self.assertNotContains(response, '<script>alert("x")</script>')
+        self.assertContains(response, "&lt;script&gt;")
+
+    def test_only_own_notification_is_visible(self):
+        save_catalog(self.source, [item("1")])
+        bob = User.objects.create_user("bob", "bob@example.org", "TestHaslo-98765")
+        Notification.objects.create(user=bob, product=Product.objects.get(), subject="test", body="PRIVATE-BOB", rendered_at=timezone.now())
+        self.client.force_login(self.user)
+        self.assertNotContains(self.client.get(reverse("products")), "PRIVATE-BOB")
+
+    @override_settings(DEMO_MODE=False)
+    def test_demo_commands_cannot_write_to_real_catalog(self):
+        for command in ("seed_demo", "demo_new_product"):
+            with self.subTest(command=command), self.assertRaises(CommandError):
+                call_command(command, stdout=StringIO())
+        self.assertEqual(Product.objects.count(), 0)
+
+    @override_settings(DEMO_MODE=True)
+    def test_demo_seed_and_new_product_are_repeatable(self):
+        call_command("seed_demo", stdout=StringIO())
+        count = Product.objects.count()
+        call_command("seed_demo", stdout=StringIO())
+        self.assertEqual(Product.objects.count(), count)
+        call_command("demo_new_product", stdout=StringIO())
+        call_command("demo_new_product", stdout=StringIO())
+        self.assertEqual(Product.objects.count(), count + 1)
+
+
 class RegistrationValidationTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("collector", "collector@gmail.com", "TestHaslo-98765")

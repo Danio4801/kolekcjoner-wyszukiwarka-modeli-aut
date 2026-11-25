@@ -5,6 +5,15 @@
   <div>
     <h1>Cześć, {{ user.username }}</h1>
   </div>
+  {% if not demo_mode %}
+    <form method="post" action="{% url 'refresh_products' %}">
+      {% csrf_token %}
+      <input type="hidden" name="filter" value="{{ active_tab }}">
+      <button class="btn btn-primary" type="submit"{% if refresh_running %} disabled{% endif %}>
+        {% if refresh_running %}Sprawdzam sklepy…{% else %}Odśwież wyniki{% endif %}
+      </button>
+    </form>
+  {% endif %}
 </div>
 
 <div class="preference-summary" aria-label="Wybrane zainteresowania">
@@ -124,5 +133,24 @@
       <p class="help-text">Wiadomość pojawi się, gdy skan wykryje nowy produkt pasujący do Twoich preferencji.</p>
     {% endfor %}
   </section>
+{% endif %}
+{% if refresh_running %}
+  <script>
+    async function sprawdzSkan() {
+      try {
+        const odpowiedz = await fetch("{% url 'refresh_products' %}", {cache: "no-store"});
+        if (odpowiedz.redirected) {
+          window.location.assign(odpowiedz.url);
+          return;
+        }
+        if (odpowiedz.ok && !(await odpowiedz.json()).running) {
+          window.location.reload();
+          return;
+        }
+      } catch {}
+      window.setTimeout(sprawdzSkan, 3000);
+    }
+    window.setTimeout(sprawdzSkan, 3000);
+  </script>
 {% endif %}
 {% endblock %}

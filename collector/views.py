@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
@@ -7,12 +8,22 @@ from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from .forms import PreferenceForm, RegistrationForm
-from .matching import matching_products
+from .matching import listy_produktow
 from .models import Notification, Preference, Source
+from .product_refresh import product_refresh_status, start_product_refresh
+
+
+ZAKLADKI = {
+    "wanted": "Poszukiwane modele i frazy",
+    "other": "Pozostałe modele obserwowanych firm",
+    "new-wanted": "Nowe od ostatniej wizyty odpowiadające szukanym frazom",
+    "new-other": "Nowe pojazdy od obserwowanych producentów",
+}
 
 
 def home(request):
@@ -70,10 +81,36 @@ def preferences(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
+def refresh_products(request):
+    if request.method == "GET":
+        skan_trwa, _ = product_refresh_status()
+        return JsonResponse({"running": skan_trwa})
+    if settings.DEMO_MODE:
+        messages.warning(request, "Baza demonstracyjna korzysta z przykładowych produktów.")
+        return redirect("products")
+
+    start_product_refresh()
+    parametry = {"refresh": "1"}
+    zakladka = request.POST.get("filter")
+    if zakladka in ZAKLADKI or zakladka == "new":
+        parametry["filter"] = zakladka
+    return redirect(reverse("products", query=parametry))
+
+
+@login_required
 def products(request):
     ustawienia, _ = Preference.objects.get_or_create(user=request.user)
     if not ustawienia.stores.exists() or not ustawienia.manufacturers.exists():
         return redirect("preferences")
+
+    skan_trwa = False
+    if request.GET.get("refresh") == "1" and not settings.DEMO_MODE:
+        skan_trwa, blad_skanu = product_refresh_status()
+        if blad_skanu:
+            messages.warning(request, blad_skanu)
+        elif not skan_trwa:
+            messages.success(request, "Skan zakończony. Wyniki zostały odświeżone.")
 
     teraz = timezone.now()
     if "products_since" not in request.session:
@@ -81,21 +118,33 @@ def products(request):
     nowosci_od = datetime.fromisoformat(request.session["products_since"])
     Preference.objects.filter(pk=ustawienia.pk).update(last_visit=teraz)
 
-    produkty = matching_products(ustawienia).order_by("-first_seen", "name", "pk")
-    nowosci = produkty.filter(first_seen__gt=nowosci_od, is_baseline=False)
-    tylko_nowe = request.GET.get("filter") == "new"
-    strona = Paginator(nowosci if tylko_nowe else produkty, 24).get_page(request.GET.get("page"))
+    frazy = ustawienia.keyword_list
+    wyniki = listy_produktow(ustawienia, frazy, nowosci_od)
+    wybrana = request.GET.get("filter")
+    if wybrana == "new":
+        wybrana = "new-wanted" if frazy else "new-other"
+    elif wybrana not in ZAKLADKI:
+        wybrana = "wanted" if frazy else "other"
+
+    produkty = wyniki[wybrana].order_by("source__store__name", "search_name", "pk")
+    strona = Paginator(produkty, 24).get_page(request.GET.get("page"))
+    zakladki = [
+        {
+            "key": klucz,
+            "label": nazwa,
+            "count": strona.paginator.count if klucz == wybrana else wyniki[klucz].count(),
+        }
+        for klucz, nazwa in ZAKLADKI.items()
+    ]
     zrodla = Source.objects.filter(
         store__in=ustawienia.stores.all(), manufacturer__in=ustawienia.manufacturers.all()
     ).select_related("store", "manufacturer").order_by("store__name", "manufacturer__name")
     return render(request, "collector/products.html", {
         "page_obj": strona,
-        "tabs": [
-            {"key": "all", "label": "Wszystkie", "count": produkty.count()},
-            {"key": "new", "label": "Nowe od ostatniej wizyty", "count": nowosci.count()},
-        ],
-        "active_tab": "new" if tylko_nowe else "all",
-        "only_new": tylko_nowe,
+        "tabs": zakladki,
+        "active_tab": wybrana,
+        "only_new": wybrana.startswith("new-"),
+        "refresh_running": skan_trwa,
         "since": nowosci_od,
         "preference": ustawienia,
         "sources": zrodla,

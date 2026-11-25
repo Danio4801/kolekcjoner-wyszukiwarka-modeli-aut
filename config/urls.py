@@ -14,6 +14,7 @@ urlpatterns = [
     path("logowanie/", auth_views.LoginView.as_view(authentication_form=LoginForm), name="login"),
     path("wylogowanie/", auth_views.LogoutView.as_view(), name="logout"),
     path("produkty/", views.products, name="products"),
+    path("produkty/odswiez/", views.refresh_products, name="refresh_products"),
     path("preferencje/", views.preferences, name="preferences"),
     path("admin/", admin.site.urls),
 ]

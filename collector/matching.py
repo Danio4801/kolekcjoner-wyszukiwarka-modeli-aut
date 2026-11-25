@@ -36,3 +36,17 @@ def filtr_fraz(frazy):
 
 def matching_products(preferencje):
     return observed_products(preferencje).filter(filtr_fraz(preferencje.keyword_list))
+
+
+def listy_produktow(preferencje, frazy, od_kiedy):
+    obserwowane = observed_products(preferencje)
+    filtr = filtr_fraz(frazy)
+    pasujace = obserwowane.filter(filtr) if frazy else obserwowane.none()
+    pozostale = obserwowane.exclude(filtr)
+    nowosci = Q(first_seen__gt=od_kiedy, is_baseline=False)
+    return {
+        "wanted": pasujace,
+        "other": pozostale,
+        "new-wanted": pasujace.filter(nowosci),
+        "new-other": pozostale.filter(nowosci),
+    }
