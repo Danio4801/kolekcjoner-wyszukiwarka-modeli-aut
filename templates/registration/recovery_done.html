@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Sprawdź e-mail — Kolekcjoner{% endblock %}
+{% block content %}
+<section class="auth-panel panel">
+  <h1>Sprawdź e-mail</h1>
+  <p>{{ confirmation }}</p>
+  <p class="muted">W wersji demo wiadomości zapisują się lokalnie.</p>
+  <p class="form-bottom"><a class="blue-link" href="{% url 'login' %}">Wróć do logowania</a></p>
+</section>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}Odśwież formularz — Kolekcjoner{% endblock %}
+{% block content %}
+<section class="auth-panel panel">
+  <h1>Odśwież formularz</h1>
+  <p>Otwórz formularz ponownie i spróbuj jeszcze raz.</p>
+  {% if request.resolver_match.url_name == 'login' or not user.is_authenticated %}
+    <a class="btn btn-primary full-width" href="{% url 'login' %}">Wróć do logowania</a>
+  {% else %}
+    <a class="btn btn-primary full-width" href="{% url 'home' %}">Wróć do aplikacji</a>
+  {% endif %}
+</section>
+{% endblock %}

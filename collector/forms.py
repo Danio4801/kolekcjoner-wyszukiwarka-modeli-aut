@@ -1,6 +1,6 @@
 from django import forms
 from django.contrib.auth.forms import (
-    AuthenticationForm, UserCreationForm, UsernameField,
+    AuthenticationForm, PasswordResetForm, SetPasswordForm, UserCreationForm, UsernameField,
 )
 from django.contrib.auth.models import User
 from django.core.validators import EmailValidator
@@ -72,9 +72,35 @@ class RegistrationForm(UserCreationForm):
 
 
 class LoginForm(AuthenticationForm):
+    error_messages = {
+        **AuthenticationForm.error_messages,
+        "invalid_login": "Zła nazwa użytkownika lub hasło.",
+    }
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["username"].label = "Login"
+        style_fields(self)
+
+
+class RecoveryEmailForm(PasswordResetForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["email"].label = "Adres e-mail"
+        style_fields(self)
+
+
+class UsernameReminderForm(RecoveryEmailForm):
+    def save(self, subject_template_name, email_template_name, from_email=None, **kwargs):
+        for uzytkownik in self.get_users(self.cleaned_data["email"]):
+            self.send_mail(
+                subject_template_name, email_template_name, {"user": uzytkownik}, from_email, uzytkownik.email,
+            )
+
+
+class NewPasswordForm(SetPasswordForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         style_fields(self)
 
 

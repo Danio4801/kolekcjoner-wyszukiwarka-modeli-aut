@@ -310,6 +310,84 @@ class AccountAndViewTests(TestCase):
         self.assertEqual(Product.objects.count(), count + 1)
 
 
+class LoginRecoveryTests(TestCase):
+    def setUp(self):
+        self.credentials = {"username": "kolekcjoner", "password": "StrongPass-3917!"}
+        self.user = User.objects.create_user(email="kolekcjoner@gmail.com", **self.credentials)
+
+    def test_bad_credentials_and_recovery_links(self):
+        response = self.client.post(reverse("login"), {**self.credentials, "password": "zle_haslo"})
+        self.assertContains(response, "Zła nazwa użytkownika lub hasło.")
+        self.assertContains(response, reverse("username_reminder"))
+        self.assertContains(response, reverse("password_reset"))
+        self.assertNotContains(response, "Sprawdź modele pasujące do Twojej kolekcji.")
+
+    def test_recovery_confirmation_does_not_reveal_whether_email_is_registered(self):
+        for route in ("username_reminder", "password_reset"):
+            with self.subTest(route=route):
+                mail.outbox.clear()
+                unknown = self.client.post(reverse(route), {"email": "brak@gmail.com"}, follow=True)
+                self.assertEqual(len(mail.outbox), 0)
+                known = self.client.post(reverse(route), {"email": "KOLEKCJONER@GMAIL.COM"}, follow=True)
+                self.assertEqual(known.redirect_chain, unknown.redirect_chain)
+                self.assertEqual(known.content, unknown.content)
+                self.assertEqual(len(mail.outbox), 1)
+                self.assertEqual(mail.outbox[0].to, [self.user.email])
+                if route == "username_reminder":
+                    self.assertIn(f"Twój login w aplikacji Kolekcjoner to {self.user.username}.", mail.outbox[0].body)
+
+    def test_password_reset_link_works_once(self):
+        self.client.post(reverse("password_reset"), {"email": self.user.email})
+        link = next(line for line in mail.outbox[0].body.splitlines() if line.startswith("http"))
+        link_path = urlsplit(link).path
+        response = self.client.get(link_path, follow=True)
+        self.assertTrue(response.context["validlink"])
+        change_path, _ = response.redirect_chain[-1]
+        password = "NoweHaslo-123!"
+        response = self.client.post(change_path, {"new_password1": password, "new_password2": password})
+        self.assertRedirects(response, reverse("password_reset_complete"))
+        self.assertTrue(self.client.login(username=self.user.username, password=password))
+        self.assertFalse(self.client.get(link_path).context["validlink"])
+
+    def test_logout_invalidates_private_session_and_old_login_form_is_rejected(self):
+        preference = Preference.objects.create(user=self.user)
+        source = Source.objects.get(store__slug="smyk", manufacturer__slug="hot-wheels")
+        preference.stores.add(source.store)
+        preference.manufacturers.add(source.manufacturer)
+        browser = Client(enforce_csrf_checks=True)
+        login_url = reverse("login")
+        browser.get(login_url)
+        old_csrf = browser.cookies[settings.CSRF_COOKIE_NAME].value
+        response = browser.post(login_url, {**self.credentials, "csrfmiddlewaretoken": old_csrf})
+        self.assertRedirects(response, reverse("products"), fetch_redirect_response=False)
+        session_id = browser.cookies[settings.SESSION_COOKIE_NAME].value
+
+        for page in ("products", "preferences"):
+            response = browser.get(reverse(page))
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertIn("private", response.headers["Cache-Control"])
+            self.assertContains(response, 'addEventListener("pageshow"')
+
+        csrf = browser.cookies[settings.CSRF_COOKIE_NAME].value
+        self.assertNotEqual(csrf, old_csrf)
+        self.assertRedirects(browser.post(reverse("logout"), {"csrfmiddlewaretoken": csrf}), reverse("home"))
+        stale_browser = Client()
+        stale_browser.cookies[settings.SESSION_COOKIE_NAME] = session_id
+        for page in ("products", "preferences"):
+            self.assertRedirects(stale_browser.get(reverse(page)), f"{login_url}?next={reverse(page)}")
+
+        rejected = browser.post(login_url, {**self.credentials, "csrfmiddlewaretoken": old_csrf})
+        self.assertContains(rejected, "Odśwież formularz", status_code=403)
+        self.assertContains(rejected, "Wróć do logowania", status_code=403)
+        self.assertNotContains(rejected, "Reason given for failure", status_code=403)
+        browser.get(login_url)
+        fresh_csrf = browser.cookies[settings.CSRF_COOKIE_NAME].value
+        self.assertRedirects(
+            browser.post(login_url, {**self.credentials, "csrfmiddlewaretoken": fresh_csrf}),
+            reverse("products"),
+        )
+
+
 class RegistrationValidationTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("collector", "collector@gmail.com", "TestHaslo-98765")

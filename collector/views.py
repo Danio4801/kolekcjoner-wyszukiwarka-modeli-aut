@@ -10,6 +10,7 @@ from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods
 
 from .forms import PreferenceForm, RegistrationForm
@@ -62,6 +63,7 @@ def check_username(request):
     return JsonResponse({"ok": True, "message": "Login jest wolny."})
 
 
+@never_cache
 @login_required
 @require_http_methods(["GET", "POST"])
 def preferences(request):
@@ -80,6 +82,7 @@ def preferences(request):
     })
 
 
+@never_cache
 @login_required
 @require_http_methods(["GET", "POST"])
 def refresh_products(request):
@@ -98,6 +101,7 @@ def refresh_products(request):
     return redirect(reverse("products", query=parametry))
 
 
+@never_cache
 @login_required
 def products(request):
     ustawienia, _ = Preference.objects.get_or_create(user=request.user)

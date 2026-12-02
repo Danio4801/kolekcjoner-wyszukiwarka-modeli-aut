@@ -1,0 +1,4 @@
+{% autoescape off %}Twój login w aplikacji Kolekcjoner to {{ user.get_username }}.
+
+Jeśli nie proszono o przypomnienie loginu, możesz pominąć tę wiadomość.
+{% endautoescape %}
