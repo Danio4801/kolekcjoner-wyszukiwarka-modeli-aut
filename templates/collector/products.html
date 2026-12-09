@@ -66,9 +66,7 @@
     <article class="product-card">
       <div class="product-image">
         {% if product.image_url %}
-          <img src="{{ product.image_url }}" alt="{{ product.name }}" loading="lazy" referrerpolicy="no-referrer">
-        {% else %}
-          <span class="muted small-copy">Brak zdjęcia</span>
+          <img src="{{ product.image_url }}" alt="{{ product.name }}" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden = true">
         {% endif %}
         {% if not product.is_baseline and product.first_seen > since %}
           <span class="tag tag-new product-badge">Nowość</span>
