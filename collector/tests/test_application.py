@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.apps import apps
 from django.conf import settings
 from django.core import mail
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
@@ -314,6 +315,17 @@ class LoginRecoveryTests(TestCase):
     def setUp(self):
         self.credentials = {"username": "kolekcjoner", "password": "StrongPass-3917!"}
         self.user = User.objects.create_user(email="kolekcjoner@gmail.com", **self.credentials)
+        cache.clear()
+
+    def test_login_is_blocked_after_five_failed_attempts(self):
+        for _ in range(5):
+            self.client.post(reverse("login"), {**self.credentials, "password": "zle_haslo"})
+        response = self.client.post(reverse("login"), self.credentials)
+        self.assertContains(response, "Zbyt wiele nieudanych prób. Spróbuj ponownie za 5 minut.")
+        self.assertNotIn("_auth_user_id", self.client.session)
+        cache.clear()
+        response = self.client.post(reverse("login"), self.credentials)
+        self.assertRedirects(response, reverse("products"), fetch_redirect_response=False)
 
     def test_bad_credentials_and_recovery_links(self):
         response = self.client.post(reverse("login"), {**self.credentials, "password": "zle_haslo"})

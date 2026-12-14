@@ -3,12 +3,15 @@ from django.contrib.auth.forms import (
     AuthenticationForm, PasswordResetForm, SetPasswordForm, UserCreationForm, UsernameField,
 )
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.core.validators import EmailValidator
 
 from .models import Preference
 
 
 INVALID_EMAIL_MESSAGE = "Podaj poprawny adres e-mail."
+LIMIT_PROB_LOGOWANIA = 5
+BLOKADA_LOGOWANIA = 5 * 60
 validate_registration_email = EmailValidator(message=INVALID_EMAIL_MESSAGE)
 
 
@@ -75,12 +78,28 @@ class LoginForm(AuthenticationForm):
     error_messages = {
         **AuthenticationForm.error_messages,
         "invalid_login": "Zła nazwa użytkownika lub hasło.",
+        "too_many_attempts": "Zbyt wiele nieudanych prób. Spróbuj ponownie za 5 minut.",
     }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["username"].label = "Login"
         style_fields(self)
+
+    def clean(self):
+        adres_ip = self.request.META.get("REMOTE_ADDR", "") if self.request else ""
+        login = self.data.get("username", "").lower()
+        klucz = f"logowanie:{adres_ip}:{login}"
+        proby = cache.get(klucz, 0)
+        if proby >= LIMIT_PROB_LOGOWANIA:
+            raise forms.ValidationError(self.error_messages["too_many_attempts"], code="too_many_attempts")
+        try:
+            dane = super().clean()
+        except forms.ValidationError:
+            cache.set(klucz, proby + 1, BLOKADA_LOGOWANIA)
+            raise
+        cache.delete(klucz)
+        return dane
 
 
 class RecoveryEmailForm(PasswordResetForm):
