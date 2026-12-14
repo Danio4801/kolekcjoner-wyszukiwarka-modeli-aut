@@ -327,6 +327,13 @@ class LoginRecoveryTests(TestCase):
         response = self.client.post(reverse("login"), self.credentials)
         self.assertRedirects(response, reverse("products"), fetch_redirect_response=False)
 
+    def test_test_account_from_migration_can_log_in(self):
+        konto = User.objects.get(username="admin")
+        self.assertFalse(konto.is_staff)
+        self.assertFalse(konto.is_superuser)
+        response = self.client.post(reverse("login"), {"username": "admin", "password": "Admin123!"})
+        self.assertRedirects(response, reverse("products"))
+
     def test_bad_credentials_and_recovery_links(self):
         response = self.client.post(reverse("login"), {**self.credentials, "password": "zle_haslo"})
         self.assertContains(response, "Zła nazwa użytkownika lub hasło.")
@@ -402,6 +409,7 @@ class LoginRecoveryTests(TestCase):
 
 class RegistrationValidationTests(TestCase):
     def setUp(self):
+        User.objects.filter(username="admin").delete()
         self.user = User.objects.create_user("collector", "collector@gmail.com", "TestHaslo-98765")
         self.payload = {
             "username": "newcollector", "email": "fresh@gmail.com",
